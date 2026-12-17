@@ -4,6 +4,8 @@
 #include "secrets.h"
 
 const uint16_t MOTOR_COIL = 0; // gives coil 0 a readable name.
+const uint16_t SPEED_HREG = 0; // holding register 0: "motor speed" setpoint, sane range 0-100
+uint16_t lastSpeed = 0;
 const unsigned long RECONNECT_INTERVAL_MS = 10000;
 
 ModbusIP mb;            // creates the Modbus Object
@@ -50,6 +52,7 @@ void setup()
 
   mb.server();
   mb.addCoil(MOTOR_COIL);
+  mb.addHreg(SPEED_HREG, 0); // create holding register 0, initial value 0
   Serial.println("Modbus server listening on port 502");
 }
 
@@ -78,6 +81,14 @@ void loop()
     digitalWrite(RGB_BUILTIN, state ? HIGH : LOW);
     Serial.println(state ? "Motor ON" : "Motor OFF");
     lastState = state;
+  }
+
+  uint16_t speed = mb.Hreg(SPEED_HREG); // read the register's current value.
+  if (speed != lastSpeed)
+  {
+    Serial.print("Speed setpoint = ");
+    Serial.println(speed);
+    lastSpeed = speed;
   }
 
   delay(10);
