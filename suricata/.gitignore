@@ -1,0 +1,7 @@
+base/
+atk_a/
+atk_b/
+atk_c/
+logs/
+*.log
+*.json

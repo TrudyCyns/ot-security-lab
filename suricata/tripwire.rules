@@ -1,0 +1,8 @@
+# Rule 1: any Modbus request from a source that is not the PLC (robust signal)
+alert modbus !10.149.245.179 any -> any 502 (msg:"TRIPWIRE unauthorised Modbus source"; flow:to_server; sid:1000001; rev:1;)
+
+# Rule 2: out-of-range value written to the speed setpoint (holding register)
+alert modbus any any -> any 502 (msg:"TRIPWIRE out-of-range register value"; modbus:access write holding, address 1, value >100; flow:to_server; sid:1000002; rev:1;)
+
+# Rule 3: any Modbus read (baseline has no reads; a read means recon/scan)
+alert modbus any any -> any 502 (msg:"TRIPWIRE Modbus read (scan)"; modbus:access read; flow:to_server; sid:1000003; rev:1;)
