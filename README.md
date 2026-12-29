@@ -1,41 +1,78 @@
-# OT security lab: unauthenticated Modbus TCP
+# OT Security Lab: Modbus write detection
 
-**Status: in progress**
+A small operational-technology (OT) security lab built around an unauthenticated Modbus/TCP field device. It simulates realistic attacks against the device, detects them two different ways (Zeek and Suricata), compares the two, and demonstrates network segmentation that blocks an attacker while still logging the attempt.
 
-**Assessment report:** [ASSESSMENT.md](ASSESSMENT.md), with findings, severity and prioritised recommendations.
+Everything runs against my own lab only.
 
-A small industrial control lab I built to learn operational technology (OT) security. An ESP32-S3 acts as a field device running a Modbus TCP server. Its LED stands in for a motor, controlled through coil 0.
+## What's in the lab
 
-## Finding 1: the device obeys commands from anyone on the network
+- An **ESP32-S3** running a Modbus/TCP server (port 502). Coil 0 drives an LED that stands in for a motor; holding register 0 is a "speed setpoint". The device has no authentication — it obeys any well-formed request.
+- **OpenPLC** (v3) as the legitimate controller, polling the device.
+- Both sit on an isolated phone hotspot with one laptop.
 
-Modbus TCP has no authentication and no encryption. A short Python script on my laptop, acting as an unauthorised server, switched the "motor" on and off. The device cannot tell this script apart from a legitimate controller.
+```o
+                 phone hotspot (Wi-Fi)
+                          |
+        +-----------------+-----------------+
+        |                                   |
+   OpenPLC (PLC)                       ESP32-S3
+   legitimate control            Modbus/TCP server :502
+   writes coil 0                 coil 0 = "motor", HReg 0 = "speed"
+        |                                   ^
+        |  Wireshark / Zeek / Suricata      |
+        +--------- attacker (2nd IP) --------+
+             unauthorised writes, scan
+```
 
-In Wireshark, the command is a plain Write Single Coil request (function code 5) to coil 0 with the value 0xFF00 (on) or 0x0000 (off). The device echoes the request back to confirm, which also tells an attacker that the command worked.
+## The three attacks (see `attacks/`)
 
-Evidence:
+1. **Unauthorised write** — a write to coil 0 from a source that is not the PLC.
+2. **Out-of-range write** — a nonsense value (65535) to the speed setpoint, which the device stores without any bounds check.
+3. **Scan** — reading across coils and registers to map what the device exposes.
 
-- `evidence/modbus-attack.pcapng`, a capture filtered to port 502
-- `evidence/write-single-coil.png`, the decoded request in Wireshark
+Each has a script and a captured pcap, with notes on the physical consequence if this were a real process.
 
-**Why it matters.**
+## Detection
 
-In a plant, any compromised machine that can reach a Modbus device could start or stop equipment. The protocol cannot be changed, so the defences are limiting which machines can reach the device (network segmentation) and watching for unexpected commands (monitoring).
+Two tools, same traffic, compared.
 
-## Setup
+- **Zeek** (`zeek/`): a short script that alerts on any Modbus request from a non-allowlisted source, and on out-of-range register writes.
+- **Suricata** (`suricata/`): signature rules for the same, plus a rule for any Modbus read.
 
-- ESP32-S3-DevKitC-1, Arduino framework via PlatformIO, `modbus-esp8266` library
-- Python 3 with `pymodbus`
-- Wireshark
+Results (full table in `results/matrix.md`):
 
-Wi-Fi credentials live in `esp32-modbus/include/secrets.h`, which is excluded from the repository.
+| Attack | Zeek | Suricata |
+|--------|------|----------|
+| unauthorised write | detected (source) | detected (source) |
+| out-of-range write | detected (source + value) | detected (source + value) |
+| scan | detected (source) | detected (source + read) |
 
-## Lab notes
+Both tools detect all three, with **no false positives on the baseline**. The source allowlist alone catches everything here because the attacker used a separate IP; the value and read rules are extra, behaviour-based signals that would still fire if the attacker matched the PLC's address.
 
-The router on my home network kept disconnecting the device (Wi-Fi reason code 36, "station leaving"). I moved the lab to a dedicated hotspot, which fixed the drops and keeps attack traffic off a shared network.
+## Segmentation and response (see `segmentation/`)
 
-## Next steps
+A separate **virtual** demo (Linux network namespaces, not physical hardware): three zones — control, field, attacker — with an nftables rule allowing the Modbus port only from the PLC. The attacker is blocked, but Suricata still logs the blocked attempt. Blocking stops the attack; logging tells you it happened.
 
-- Add OpenPLC Runtime v4 as the legitimate controller
-- Make the device accept commands only from the controller's address
-- Detect write commands from unexpected sources
-- Test the recommendations in the lab and update the assessment
+## How to reproduce
+
+Prerequisites: a Linux laptop, Docker (for Zeek), Suricata, pymodbus, Wireshark, nftables. Detailed commands live with each part:
+
+- `baseline/notes.md` — capture and characterise normal traffic
+- `attacks/notes.md` — the three attack scripts and pcaps
+- `zeek/README.md` — Zeek detection via Docker
+- `suricata/README.md` — Suricata rules, offline and live
+- `segmentation/README.md` — the virtual segmentation demo
+- `results/matrix.md` — the detection matrix
+- `docs/threat-model.md` — the threat model
+
+## Limitations
+
+- The device has no authentication, so detection rests on source allowlisting, value bounds and traffic patterns, not on identity. An attacker who spoofs the PLC's address or compromises the PLC defeats the source signal.
+- The lab runs on a phone hotspot whose addresses can change; a stale allowlist causes false positives or misses.
+- Segmentation is demonstrated virtually on one laptop, not as physical isolation of the ESP32, which this setup cannot do.
+
+## What I'd do next
+
+- Add timing-based detection for the polling rhythm.
+- Test detection against an attacker that mimics the PLC's source and function codes, the harder case.
+- Extend beyond Modbus to another OT protocol (DNP3 or OPC UA).
