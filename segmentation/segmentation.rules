@@ -1,0 +1,3 @@
+# Alert on any TCP SYN to the field Modbus port from a non-PLC source.
+# The firewall drops these; the IDS still records that something tried.
+alert tcp !10.10.0.10 any -> 10.10.0.20 502 (msg:"TRIPWIRE blocked connection attempt to Modbus port"; flags:S; sid:1000010; rev:1;)
